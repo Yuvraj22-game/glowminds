@@ -1,0 +1,8 @@
+# dependencies
+node_modules/
+
+# Dialogflow service account key
+glowmindsagent-jmlc-92fb5cb99ac6.json
+
+# environment files
+.env
