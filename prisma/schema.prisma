@@ -28,6 +28,7 @@ model Session {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   messages  Message[]
+  safetyEvents SafetyEvent[]
 }
 
 model Message {
@@ -38,11 +39,15 @@ model Message {
   intent     String?
   confidence Float?
   source     MessageSource
+  isFallback Boolean       @default(false)
+  latencyMs  Int?
   createdAt  DateTime      @default(now())
   session    Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   feedback   Feedback?
 
   @@index([sessionId, createdAt, id])
+  @@index([createdAt, role, source])
+  @@index([createdAt, isFallback])
 }
 
 model Feedback {
@@ -52,4 +57,19 @@ model Feedback {
   comment   String?        @db.VarChar(1000)
   createdAt DateTime       @default(now())
   message   Message        @relation(fields: [messageId], references: [id], onDelete: Cascade)
+}
+
+model SafetyEvent {
+  id        String   @id @default(cuid())
+  sessionId String   @db.Uuid
+  score     Int
+  createdAt DateTime @default(now())
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+}
+
+model LlmDailyQuota {
+  day      DateTime @id @db.Date
+  requests Int      @default(0)
 }

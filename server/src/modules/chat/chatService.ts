@@ -22,10 +22,16 @@ export class ChatService {
     onChunk: (chunk: string) => void,
   ): Promise<ChatMessageDto> {
     const safetyResult = this.safety.evaluateInput(message);
-    await this.repository.ensureSession(sessionId);
+    const contextPromise = safetyResult.flagged
+      ? Promise.resolve<ConversationTurn[]>([])
+      : this.repository.recentMessages(sessionId, 5);
+    const [, previousMessages] = await Promise.all([
+      this.repository.ensureSession(sessionId),
+      contextPromise,
+    ]);
     const context: ConversationTurn[] = safetyResult.flagged
       ? []
-      : await this.repository.recentMessages(sessionId, 5);
+      : previousMessages;
 
     await this.repository.createMessage({
       sessionId,
@@ -35,6 +41,14 @@ export class ChatService {
     });
 
     if (safetyResult.flagged) {
+      try {
+        await this.repository.createSafetyEvent(sessionId, safetyResult.score);
+      } catch (error) {
+        this.logger.error(
+          { err: error, sessionId },
+          "Failed to persist safety event count",
+        );
+      }
       this.logger.warn(
         {
           event: "crisis_message_flagged",
@@ -53,6 +67,7 @@ export class ChatService {
       });
     }
 
+    const startedAt = performance.now();
     const result = await this.router.respond(
       {
         message,
@@ -72,6 +87,8 @@ export class ChatService {
       intent: result.intent,
       confidence: result.confidence,
       source: result.source,
+      isFallback: result.isFallback,
+      latencyMs: Math.round(performance.now() - startedAt),
     });
   }
 }

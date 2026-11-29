@@ -2,6 +2,8 @@ import type { AppConfig } from "../../config/env";
 import type { LlmProvider, LlmRequest } from "./nluProvider";
 import { QuotaGuard } from "./quotaGuard";
 import type { SafetyService } from "../safety/safetyService";
+import type { MetricsRecorder } from "../../lib/metrics";
+import type { ChatRepository } from "../chat/prismaChatRepository";
 
 export class LlmUnavailableError extends Error {
   constructor(
@@ -38,6 +40,14 @@ function isRetryable(error: unknown) {
   );
 }
 
+function isRateLimited(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const candidate = error as { status?: unknown; statusCode?: unknown };
+  return candidate.status === 429 || candidate.statusCode === 429;
+}
+
 export class LlmService {
   private readonly cache = new Map<string, string>();
 
@@ -50,10 +60,19 @@ export class LlmService {
       milliseconds,
     ) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
     private readonly random: () => number = Math.random,
+    private readonly dailyQuotaStore?: Pick<
+      ChatRepository,
+      "consumeLlmDailyQuota"
+    >,
+    private readonly metrics?: MetricsRecorder,
   ) {}
 
   async generateReply(request: LlmRequest, onChunk: (chunk: string) => void) {
-    if (!this.provider || !this.config.LLM_API_KEY || !this.config.LLM_MODEL) {
+    if (
+      !this.provider ||
+      (!this.config.NLU_MOCK &&
+        (!this.config.LLM_API_KEY || !this.config.LLM_MODEL))
+    ) {
       throw new LlmUnavailableError("missing_configuration");
     }
 
@@ -79,7 +98,15 @@ export class LlmService {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const quota = this.quota.consume();
       if (!quota.allowed) {
+        this.metrics?.incrementLlmQuotaExhausted();
         throw new LlmUnavailableError("quota", quota.reason);
+      }
+      if (
+        this.dailyQuotaStore &&
+        !(await this.dailyQuotaStore.consumeLlmDailyQuota(this.config.LLM_RPD))
+      ) {
+        this.metrics?.incrementLlmQuotaExhausted();
+        throw new LlmUnavailableError("quota", "rpd");
       }
 
       const controller = new AbortController();
@@ -105,6 +132,9 @@ export class LlmService {
         return { ...result, cached: false };
       } catch (error) {
         controller.abort();
+        if (isRateLimited(error)) {
+          this.metrics?.incrementLlmQuotaExhausted();
+        }
         if (attempt === 0 && !emittedChunk && isRetryable(error)) {
           const backoffMs = 250 * 2 ** attempt;
           await this.sleep(backoffMs + this.random() * backoffMs);

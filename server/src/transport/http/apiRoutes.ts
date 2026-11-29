@@ -39,6 +39,45 @@ export const openApiSpec = {
     description: "Session history, feedback, and data deletion endpoints.",
   },
   paths: {
+    "/api/admin/login": {
+      post: {
+        summary: "Create an admin session",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: ["password"],
+                properties: { password: { type: "string" } },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": { description: "Admin session created in an httpOnly cookie" },
+          "401": { description: "Invalid password" },
+          "429": { description: "Login rate limit exceeded" },
+        },
+      },
+    },
+    "/api/admin/analytics": {
+      get: {
+        summary: "Read privacy-safe aggregate dashboard data",
+        security: [{ adminCookie: [] }],
+        responses: {
+          "200": { description: "Aggregate counts and latency percentiles" },
+          "401": { description: "Admin login required" },
+        },
+      },
+    },
+    "/api/admin/logout": {
+      post: {
+        summary: "End an admin session",
+        security: [{ adminCookie: [] }],
+        responses: { "204": { description: "Admin session cleared" } },
+      },
+    },
     "/api/sessions/{id}/messages": {
       get: {
         summary: "Read a page of session messages",
@@ -109,6 +148,15 @@ export const openApiSpec = {
           "204": { description: "Session deleted" },
           "400": { description: "Invalid session ID" },
         },
+      },
+    },
+  },
+  components: {
+    securitySchemes: {
+      adminCookie: {
+        type: "apiKey",
+        in: "cookie",
+        name: "glowminds_admin",
       },
     },
   },

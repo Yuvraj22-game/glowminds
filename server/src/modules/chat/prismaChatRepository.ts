@@ -14,6 +14,14 @@ export interface NewMessage {
   intent?: string | null;
   confidence?: number | null;
   source: MessageSource;
+  isFallback?: boolean;
+  latencyMs?: number | null;
+}
+
+export interface RetentionResult {
+  messages: number;
+  safetyEvents: number;
+  sessions: number;
 }
 
 export interface MessagePage {
@@ -37,6 +45,9 @@ export interface ChatRepository {
     comment?: string,
   ): Promise<boolean>;
   deleteSession(sessionId: string): Promise<void>;
+  createSafetyEvent(sessionId: string, score: number): Promise<void>;
+  deleteExpiredData(cutoff: Date): Promise<RetentionResult>;
+  consumeLlmDailyQuota(limit: number): Promise<boolean>;
 }
 
 export class PrismaChatRepository implements ChatRepository {
@@ -49,7 +60,7 @@ export class PrismaChatRepository implements ChatRepository {
   async ensureSession(sessionId: string) {
     await this.prisma.session.upsert({
       where: { id: sessionId },
-      update: {},
+      update: { updatedAt: new Date() },
       create: { id: sessionId },
     });
   }
@@ -76,6 +87,8 @@ export class PrismaChatRepository implements ChatRepository {
         intent: message.intent ?? null,
         confidence: message.confidence ?? null,
         source: message.source,
+        isFallback: message.isFallback ?? false,
+        latencyMs: message.latencyMs ?? null,
       },
       include: { feedback: true },
     });
@@ -142,6 +155,49 @@ export class PrismaChatRepository implements ChatRepository {
     await this.prisma.session.deleteMany({ where: { id: sessionId } });
   }
 
+  async createSafetyEvent(sessionId: string, score: number) {
+    await this.prisma.safetyEvent.create({
+      data: { sessionId, score },
+      select: { id: true },
+    });
+  }
+
+  async deleteExpiredData(cutoff: Date): Promise<RetentionResult> {
+    return this.prisma.$transaction(async (transaction) => {
+      const messages = await transaction.message.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      const safetyEvents = await transaction.safetyEvent.deleteMany({
+        where: { createdAt: { lt: cutoff } },
+      });
+      const sessions = await transaction.session.deleteMany({
+        where: { updatedAt: { lt: cutoff } },
+      });
+      await transaction.llmDailyQuota.deleteMany({
+        where: { day: { lt: cutoff } },
+      });
+
+      return {
+        messages: messages.count,
+        safetyEvents: safetyEvents.count,
+        sessions: sessions.count,
+      };
+    });
+  }
+
+  async consumeLlmDailyQuota(limit: number) {
+    const day = new Date().toISOString().slice(0, 10);
+    const updated = await this.prisma.$queryRaw<Array<{ requests: number }>>`
+      INSERT INTO "LlmDailyQuota" ("day", "requests")
+      VALUES (${day}::date, 1)
+      ON CONFLICT ("day") DO UPDATE
+      SET "requests" = "LlmDailyQuota"."requests" + 1
+      WHERE "LlmDailyQuota"."requests" < ${limit}
+      RETURNING "requests"
+    `;
+    return updated.length > 0;
+  }
+
   private toDto(
     message: Awaited<ReturnType<PrismaClient["message"]["create"]>> & {
       feedback?: { rating: FeedbackRating } | null;
@@ -154,6 +210,8 @@ export class PrismaChatRepository implements ChatRepository {
       intent: message.intent,
       confidence: message.confidence,
       source: message.source,
+      isFallback: message.isFallback,
+      latencyMs: message.latencyMs,
       createdAt: message.createdAt.toISOString(),
       feedback: message.feedback?.rating ?? null,
     };

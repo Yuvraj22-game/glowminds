@@ -40,7 +40,7 @@ export class DialogflowProvider implements NluProvider {
     } else {
       const credentials = getGoogleCredentials(config);
       const sdkClient = new SessionsClient({
-        ...(config.GOOGLE_APPLICATION_CREDENTIALS
+        ...(!credentials && config.GOOGLE_APPLICATION_CREDENTIALS
           ? { keyFilename: config.GOOGLE_APPLICATION_CREDENTIALS }
           : {}),
         ...(credentials ? { credentials } : {}),

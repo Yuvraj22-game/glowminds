@@ -38,6 +38,8 @@ const userMessage: ChatMessageDto = {
   intent: null,
   confidence: null,
   source: "system",
+  isFallback: false,
+  latencyMs: null,
   createdAt: "2026-01-01T00:00:00.000Z",
   feedback: null,
 };
@@ -48,6 +50,8 @@ const botMessage: ChatMessageDto = {
   intent: "support",
   confidence: 0.9,
   source: "dialogflow",
+  isFallback: false,
+  latencyMs: 120,
   createdAt: "2026-01-01T00:00:01.000Z",
   feedback: null,
 };

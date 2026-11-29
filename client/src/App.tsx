@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { FormEvent } from "react";
 import { io, type Socket } from "socket.io-client";
 import type {
@@ -18,6 +26,7 @@ type MessagePage = { messages: ChatMessageDto[]; nextCursor: string | null };
 const SESSION_STORAGE_KEY = "glowminds-session-id";
 const THEME_STORAGE_KEY = "glowminds-theme";
 const API_BASE = import.meta.env.VITE_API_URL ?? "";
+const AdminDashboard = lazy(() => import("./AdminDashboard"));
 
 function createUuid() {
   return window.crypto.randomUUID();
@@ -61,7 +70,7 @@ function createSocket(sessionId: string) {
   }) as Socket<ServerToClientEvents, ClientToServerEvents>;
 }
 
-function App() {
+function ChatApp() {
   const [sessionId, setSessionId] = useState(getStoredSessionId);
   const [messages, setMessages] = useState<ViewMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -207,6 +216,8 @@ function App() {
           intent: null,
           confidence: null,
           source: "system",
+          isFallback: false,
+          latencyMs: null,
           createdAt,
           feedback: null,
         },
@@ -217,6 +228,8 @@ function App() {
           intent: null,
           confidence: null,
           source: "system",
+          isFallback: false,
+          latencyMs: null,
           createdAt,
           feedback: null,
           requestId,
@@ -289,7 +302,7 @@ function App() {
   }, [sessionId]);
 
   const statusLabel = {
-    connecting: "Connecting",
+    connecting: "Waking up",
     connected: "Connected",
     reconnecting: "Reconnecting",
     offline: "Offline",
@@ -357,7 +370,7 @@ function App() {
           </div>
           <div className="privacy-note">
             <span aria-hidden="true">◈</span>
-            <p>Your chat is saved only to this private session.</p>
+            <p>Stored temporarily and deletable at any time.</p>
           </div>
         </aside>
 
@@ -372,6 +385,16 @@ function App() {
             </div>
             <span className="session-label">PRIVATE SESSION</span>
           </div>
+          <p className="quota-notice">
+            The AI helper has a small daily free-tier quota and may be resting
+            when it runs out.
+          </p>
+          {status !== "connected" && (
+            <p className="wake-notice" aria-live="polite">
+              The server may be waking up after a quiet period. Keep this page
+              open while it reconnects.
+            </p>
+          )}
 
           <div
             className="message-list"
@@ -496,8 +519,23 @@ function App() {
       <footer className="site-footer">
         <span>Take it one moment at a time.</span>
         <span>Not a substitute for professional care</span>
+        <a href={`${API_BASE || window.location.origin}/admin`}>Admin</a>
       </footer>
     </main>
+  );
+}
+
+function App() {
+  return window.location.pathname === "/admin" ? (
+    <Suspense
+      fallback={
+        <main className="admin-loading">Loading private dashboard…</main>
+      }
+    >
+      <AdminDashboard />
+    </Suspense>
+  ) : (
+    <ChatApp />
   );
 }
 

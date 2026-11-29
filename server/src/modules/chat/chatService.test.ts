@@ -37,6 +37,8 @@ function createRepository(history: ChatMessageDto[] = []) {
         intent: message.intent ?? null,
         confidence: message.confidence ?? null,
         source: message.source,
+        isFallback: message.isFallback ?? false,
+        latencyMs: message.latencyMs ?? null,
         createdAt: new Date().toISOString(),
         feedback: null,
       };
@@ -46,6 +48,13 @@ function createRepository(history: ChatMessageDto[] = []) {
     listMessages: vi.fn(async () => ({ messages: [], nextCursor: null })),
     saveFeedback: vi.fn(async () => true),
     deleteSession: vi.fn(async () => {}),
+    createSafetyEvent: vi.fn(async () => {}),
+    deleteExpiredData: vi.fn(async () => ({
+      messages: 0,
+      safetyEvents: 0,
+      sessions: 0,
+    })),
+    consumeLlmDailyQuota: vi.fn(async () => true),
   };
   return { repository, saved };
 }
@@ -69,6 +78,40 @@ describe("chat validation", () => {
 });
 
 describe("ChatService", () => {
+  it("loads prior context while the session is being ensured", async () => {
+    const { repository } = createRepository();
+    let finishEnsureSession = () => {};
+    vi.mocked(repository.ensureSession).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishEnsureSession = resolve;
+        }),
+    );
+    const respond = vi.fn(async () => ({
+      reply: "A small pause may help.",
+      intent: null,
+      confidence: 0,
+      isFallback: true,
+      source: "system" as const,
+    }));
+    const service = new ChatService(
+      repository,
+      { respond } as Pick<NluRouter, "respond">,
+      new SafetyService(config),
+      pino({ level: "silent" }),
+      "en-US",
+    );
+
+    const pending = service.sendMessage("I feel stressed", sessionId, () => {});
+
+    expect(repository.recentMessages).toHaveBeenCalledOnce();
+    expect(respond).not.toHaveBeenCalled();
+    finishEnsureSession();
+    await pending;
+
+    expect(respond).toHaveBeenCalledOnce();
+  });
+
   it("persists exchanges and supplies the last five prior messages plus the current one", async () => {
     const history: ChatMessageDto[] = [
       {
@@ -78,6 +121,8 @@ describe("ChatService", () => {
         intent: null,
         confidence: null,
         source: "system",
+        isFallback: false,
+        latencyMs: null,
         createdAt: new Date().toISOString(),
         feedback: null,
       },
@@ -145,5 +190,25 @@ describe("ChatService", () => {
     expect(saved[0]?.content).not.toContain("want to die");
     expect(response).toMatchObject({ role: "bot", source: "system" });
     expect(response.content).toContain("14416");
+    expect(repository.createSafetyEvent).toHaveBeenCalledWith(sessionId, 1);
+  });
+
+  it("still returns the safety response if the count-only analytics write fails", async () => {
+    const { repository, saved } = createRepository();
+    vi.mocked(repository.createSafetyEvent).mockRejectedValue(
+      new Error("analytics database operation failed"),
+    );
+    const service = new ChatService(
+      repository,
+      { respond: vi.fn() } as Pick<NluRouter, "respond">,
+      new SafetyService(config),
+      pino({ level: "silent" }),
+      "en-US",
+    );
+
+    await expect(
+      service.sendMessage("I want to die", sessionId, () => {}),
+    ).resolves.toMatchObject({ source: "system" });
+    expect(saved).toHaveLength(2);
   });
 });

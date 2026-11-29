@@ -35,6 +35,8 @@ function assistantMessage(content: string): ChatMessageDto {
     intent: "support",
     confidence: 0.9,
     source: "dialogflow",
+    isFallback: false,
+    latencyMs: 1,
     createdAt: new Date().toISOString(),
     feedback: null,
   };

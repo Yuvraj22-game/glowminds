@@ -19,6 +19,8 @@ const message: ChatMessageDto = {
   intent: "greeting",
   confidence: 0.9,
   source: "dialogflow",
+  isFallback: false,
+  latencyMs: 1,
   createdAt: "2026-01-01T00:00:00.000Z",
   feedback: null,
 };
@@ -35,6 +37,13 @@ function setup(overrides: Partial<ChatRepository> = {}) {
     })),
     saveFeedback: vi.fn(async () => true),
     deleteSession: vi.fn(async () => {}),
+    createSafetyEvent: vi.fn(async () => {}),
+    deleteExpiredData: vi.fn(async () => ({
+      messages: 0,
+      safetyEvents: 0,
+      sessions: 0,
+    })),
+    consumeLlmDailyQuota: vi.fn(async () => true),
     ...overrides,
   };
   const app = createApp(

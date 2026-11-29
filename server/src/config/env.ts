@@ -38,6 +38,19 @@ const environmentSchema = z
     LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1).max(512).default(256),
     LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
     LLM_CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.55),
+    NLU_MOCK: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    DATA_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(7),
+    SOCKET_IP_LIMIT: z.coerce.number().int().min(1).max(1000).default(30),
+    TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+    ADMIN_PASSWORD: optionalNonEmptyString.pipe(z.string().min(20).optional()),
+    REDIS_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    REDIS_URL: optionalNonEmptyString,
     CRISIS_KEYWORDS: z
       .string()
       .default(
@@ -80,15 +93,6 @@ const environmentSchema = z
       .default("info"),
   })
   .superRefine((env, context) => {
-    if (env.GOOGLE_APPLICATION_CREDENTIALS && env.GOOGLE_CREDENTIALS_JSON) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          "Set only one of GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_CREDENTIALS_JSON",
-        path: ["GOOGLE_CREDENTIALS_JSON"],
-      });
-    }
-
     if (env.GOOGLE_CREDENTIALS_JSON) {
       try {
         const decoded = Buffer.from(
@@ -111,6 +115,22 @@ const environmentSchema = z
         code: z.ZodIssueCode.custom,
         message: "LLM_MODEL is required when LLM_API_KEY is configured",
         path: ["LLM_MODEL"],
+      });
+    }
+
+    if (env.REDIS_URL && !env.REDIS_URL.startsWith("redis")) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "REDIS_URL must use the redis:// or rediss:// protocol",
+        path: ["REDIS_URL"],
+      });
+    }
+
+    if (env.REDIS_ENABLED && !env.REDIS_URL) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "REDIS_URL is required when REDIS_ENABLED=true",
+        path: ["REDIS_URL"],
       });
     }
   });

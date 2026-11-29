@@ -1,4 +1,5 @@
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -9,18 +10,61 @@ import type { AppConfig } from "../../config/env";
 import type { ChatRepository } from "../../modules/chat/prismaChatRepository";
 import { createErrorHandler } from "../../middleware/errorHandler";
 import { createApiRouter, openApiSpec } from "./apiRoutes";
+import { AppMetrics } from "../../lib/metrics";
+import type { Store } from "express-rate-limit";
+import { type AdminAnalyticsProvider } from "../../modules/admin/admin";
+import { createAdminRouter } from "./adminRoutes";
+
+export interface AppDependencies {
+  metrics?: AppMetrics;
+  publicRateLimitStore?: Store;
+  adminLoginRateLimitStore?: Store;
+  adminAnalytics?: AdminAnalyticsProvider;
+}
 
 export function createApp(
   config: AppConfig,
   logger: Logger,
   repository: ChatRepository,
+  dependencies: AppDependencies = {},
 ) {
   const app = express();
+  const metrics = dependencies.metrics ?? new AppMetrics();
   const allowedOrigins = new Set(config.CORS_ORIGINS);
+  app.set("trust proxy", config.TRUST_PROXY);
 
   app.use(helmet());
+  app.use((request, response, next) => {
+    const requestId = randomUUID();
+    const startedAt = performance.now();
+    response.locals.requestId = requestId;
+    response.setHeader("x-request-id", requestId);
+    response.on("finish", () => {
+      const routePath =
+        typeof request.route?.path === "string"
+          ? request.route.path
+          : "unmatched";
+      const route = `${request.baseUrl}${routePath}`.slice(0, 160);
+      metrics.observeHttpRequest(
+        request.method,
+        route,
+        response.statusCode,
+        (performance.now() - startedAt) / 1000,
+      );
+      logger.child({ requestId }).info(
+        {
+          method: request.method,
+          route,
+          statusCode: response.statusCode,
+        },
+        "HTTP request completed",
+      );
+    });
+    next();
+  });
   app.use(
     cors({
+      credentials: true,
       origin(origin, callback) {
         if (!origin || allowedOrigins.has(origin)) {
           callback(null, true);
@@ -36,6 +80,9 @@ export function createApp(
       limit: 100,
       standardHeaders: "draft-7",
       legacyHeaders: false,
+      ...(dependencies.publicRateLimitStore
+        ? { store: dependencies.publicRateLimitStore }
+        : {}),
       handler(request, response) {
         response.status(429).json(
           request.path.startsWith("/api")
@@ -56,6 +103,15 @@ export function createApp(
     response.status(200).json({ status: "ok" });
   });
 
+  app.get("/metrics", async (_request, response, next) => {
+    try {
+      response.setHeader("content-type", metrics.registry.contentType);
+      response.send(await metrics.registry.metrics());
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/ready", async (_request, response) => {
     try {
       await repository.ping();
@@ -66,6 +122,18 @@ export function createApp(
     }
   });
 
+  app.use(
+    "/api/admin",
+    createAdminRouter(
+      config,
+      dependencies.adminAnalytics ?? {
+        async getAnalytics() {
+          throw new Error("Admin analytics provider is unavailable");
+        },
+      },
+      dependencies.adminLoginRateLimitStore,
+    ),
+  );
   app.use("/api", createApiRouter(repository));
   app.get("/openapi.json", (_request, response) => response.json(openApiSpec));
   app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
@@ -85,7 +153,7 @@ export function createApp(
       }
     });
   });
-  app.use(createErrorHandler(logger));
+  app.use(createErrorHandler(logger, metrics));
 
   return app;
 }

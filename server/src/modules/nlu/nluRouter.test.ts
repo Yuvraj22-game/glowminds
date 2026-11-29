@@ -81,6 +81,7 @@ describe("NluRouter", () => {
     await expect(router.respond(request, () => {})).resolves.toMatchObject({
       source: "llm",
       reply: "Try a grounding exercise.",
+      isFallback: true,
     });
     expect(generateReply).toHaveBeenCalledOnce();
   });
@@ -131,5 +132,21 @@ describe("NluRouter", () => {
       reply: expect.stringContaining("AI helper is resting"),
     });
     expect(onChunk).toHaveBeenCalledOnce();
+  });
+
+  it("opens a provider circuit after repeated failures and continues with the LLM", async () => {
+    const detectIntent = vi.fn().mockRejectedValue(new Error("provider down"));
+    const { router } = createRouter(
+      { detectIntent },
+      { content: "Fallback response.", blocked: false, cached: false },
+    );
+
+    await router.respond(request, () => {});
+    await router.respond(request, () => {});
+    await router.respond(request, () => {});
+    await router.respond(request, () => {});
+    await router.respond(request, () => {});
+
+    expect(detectIntent).toHaveBeenCalledTimes(3);
   });
 });

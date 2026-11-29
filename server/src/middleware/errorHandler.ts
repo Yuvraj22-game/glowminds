@@ -1,5 +1,6 @@
 import type { ErrorRequestHandler } from "express";
 import type { Logger } from "pino";
+import type { AppMetrics } from "../lib/metrics";
 
 export class ApiError extends Error {
   constructor(
@@ -12,9 +13,16 @@ export class ApiError extends Error {
   }
 }
 
-export function createErrorHandler(logger: Logger): ErrorRequestHandler {
+export function createErrorHandler(
+  logger: Logger,
+  metrics?: AppMetrics,
+): ErrorRequestHandler {
   return (error, request, response, _next) => {
-    logger.error({ err: error }, "HTTP request failed");
+    const requestId = String(response.locals.requestId ?? "unknown");
+    logger.child({ requestId }).error({ err: error }, "HTTP request failed");
+    metrics?.incrementError(
+      error instanceof ApiError ? error.code.toLowerCase() : "http_internal",
+    );
     if (error instanceof ApiError) {
       response
         .status(error.statusCode)

@@ -19,6 +19,7 @@ const request = {
 function makeService(
   provider: LlmProvider | undefined,
   overrides: Record<string, string> = {},
+  dailyQuotaStore?: { consumeLlmDailyQuota(limit: number): Promise<boolean> },
 ) {
   const config = parseEnvironment({
     DATABASE_URL: database,
@@ -33,6 +34,7 @@ function makeService(
     undefined,
     async () => {},
     () => 0,
+    dailyQuotaStore,
   );
 }
 
@@ -91,6 +93,33 @@ describe("LlmService", () => {
       reason: "missing_configuration",
     });
     expect(streamReply).not.toHaveBeenCalled();
+  });
+
+  it("uses the persistent daily budget before making an LLM request", async () => {
+    const streamReply = vi.fn<LlmProvider["streamReply"]>();
+    const consumeLlmDailyQuota = vi.fn(async () => false);
+    const service = makeService({ streamReply }, {}, { consumeLlmDailyQuota });
+
+    await expect(
+      service.generateReply(request, () => {}),
+    ).rejects.toMatchObject({ reason: "quota", quotaReason: "rpd" });
+    expect(consumeLlmDailyQuota).toHaveBeenCalledWith(50);
+    expect(streamReply).not.toHaveBeenCalled();
+  });
+
+  it("allows quota-free deterministic providers without an API key in mock mode", async () => {
+    const streamReply = vi.fn<LlmProvider["streamReply"]>(async function* () {
+      yield "mocked";
+    });
+    const service = makeService(
+      { streamReply },
+      { NLU_MOCK: "true", LLM_API_KEY: "", LLM_MODEL: "" },
+    );
+
+    await expect(
+      service.generateReply(request, () => {}),
+    ).resolves.toMatchObject({ content: "mocked" });
+    expect(streamReply).toHaveBeenCalledOnce();
   });
 
   it("caches identical context and question pairs without consuming another request", async () => {

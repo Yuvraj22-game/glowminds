@@ -8,6 +8,8 @@ export interface ChatMessageDto {
   content: string;
   intent: string | null;
   confidence: number | null;
+  isFallback: boolean;
+  latencyMs: number | null;
   source: MessageSource;
   createdAt: string;
   feedback: FeedbackRating | null;

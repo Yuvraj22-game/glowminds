@@ -24,6 +24,8 @@ function makePrisma() {
         intent: "greeting",
         confidence: 0.9,
         source: "dialogflow",
+        isFallback: false,
+        latencyMs: 4,
         createdAt: new Date("2026-01-01T00:00:00.000Z"),
         feedback: { rating: "up" },
       })),
@@ -43,11 +45,13 @@ describe("PrismaChatRepository unit behavior", () => {
     await repository.ensureSession("session-id");
 
     expect(prisma.$queryRaw).toHaveBeenCalledOnce();
-    expect(prisma.session.upsert).toHaveBeenCalledWith({
-      where: { id: "session-id" },
-      update: {},
-      create: { id: "session-id" },
-    });
+    expect(prisma.session.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "session-id" },
+        update: { updatedAt: expect.any(Date) },
+        create: { id: "session-id" },
+      }),
+    );
   });
 
   it("returns recent messages in chronological order", async () => {
@@ -110,6 +114,8 @@ describe("PrismaChatRepository unit behavior", () => {
       confidence: null,
       source: "system",
       createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      isFallback: false,
+      latencyMs: null,
       feedback: null,
     };
     const second = { ...first, id: "second" };
@@ -155,6 +161,15 @@ describe("PrismaChatRepository unit behavior", () => {
     expect(prisma.session.deleteMany).toHaveBeenCalledWith({
       where: { id: "session-id" },
     });
+  });
+
+  it("uses an atomic database write for the shared daily LLM budget", async () => {
+    const prisma = makePrisma();
+    prisma.$queryRaw = vi.fn(async () => [{ requests: 1 }]) as never;
+    const repository = new PrismaChatRepository(prisma);
+
+    await expect(repository.consumeLlmDailyQuota(50)).resolves.toBe(true);
+    expect(prisma.$queryRaw).toHaveBeenCalledOnce();
   });
 });
 
