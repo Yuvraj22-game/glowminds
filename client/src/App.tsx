@@ -519,7 +519,6 @@ function ChatApp() {
       <footer className="site-footer">
         <span>Take it one moment at a time.</span>
         <span>Not a substitute for professional care</span>
-        <a href={`${API_BASE || window.location.origin}/admin`}>Admin</a>
       </footer>
     </main>
   );
