@@ -1,10 +1,11 @@
-import type { Server } from "socket.io";
 import type { Logger } from "pino";
+import type { Server } from "socket.io";
+import { z } from "zod";
+import type { ChatService } from "../../modules/chat/chatService";
 import {
-  chatMessageSchema,
+  chatSendSchema,
   sessionIdSchema,
 } from "../../modules/chat/messageSchema";
-import type { ChatService } from "../../modules/chat/chatService";
 import type {
   ClientToServerEvents,
   ServerToClientEvents,
@@ -13,10 +14,11 @@ import type {
 
 const RATE_LIMIT_COUNT = 10;
 const RATE_LIMIT_WINDOW_MS = 10_000;
+const requestIdSchema = z.string().uuid();
 
 export function registerChatSocket(
   io: Server<ClientToServerEvents, ServerToClientEvents, object, SocketData>,
-  chatService: ChatService,
+  chatService: Pick<ChatService, "sendMessage">,
   logger: Logger,
 ) {
   io.use((socket, next) => {
@@ -37,13 +39,21 @@ export function registerChatSocket(
     const messageTimes: number[] = [];
     connectionLogger.info("Client connected");
 
-    socket.on("chat message", async (payload) => {
-      const parsedMessage = chatMessageSchema.safeParse(payload);
-      if (!parsedMessage.success) {
-        socket.emit("chat error", {
-          code: "INVALID_PAYLOAD",
-          message:
-            "Message must be a non-empty string of at most 1000 characters.",
+    socket.on("chat:send", async (payload) => {
+      const parsed = chatSendSchema.safeParse(payload);
+      const requestId = requestIdSchema.safeParse(
+        payload && typeof payload === "object" && "requestId" in payload
+          ? payload.requestId
+          : undefined,
+      );
+      if (!parsed.success) {
+        socket.emit("bot:error", {
+          requestId: requestId.success ? requestId.data : null,
+          error: {
+            code: "INVALID_PAYLOAD",
+            message:
+              "Message must be a non-empty string of at most 1000 characters.",
+          },
         });
         return;
       }
@@ -56,29 +66,41 @@ export function registerChatSocket(
         messageTimes.shift();
       }
       if (messageTimes.length >= RATE_LIMIT_COUNT) {
-        socket.emit("chat error", {
-          code: "RATE_LIMITED",
-          message:
-            "You are sending messages too quickly. Please wait a moment.",
+        socket.emit("bot:error", {
+          requestId: parsed.data.requestId,
+          error: {
+            code: "RATE_LIMITED",
+            message:
+              "You are sending messages too quickly. Please wait a moment.",
+          },
         });
         return;
       }
       messageTimes.push(now);
 
+      socket.emit("bot:typing", { requestId: parsed.data.requestId });
       try {
-        const response = await chatService.sendMessage(
-          parsedMessage.data,
+        const message = await chatService.sendMessage(
+          parsed.data.text,
           sessionId,
+          (chunk) =>
+            socket.emit("bot:chunk", {
+              requestId: parsed.data.requestId,
+              chunk,
+            }),
         );
-        socket.emit("chat message", response);
+        socket.emit("bot:done", { requestId: parsed.data.requestId, message });
       } catch (error) {
         connectionLogger.error(
-          { err: error },
+          { err: error, requestId: parsed.data.requestId },
           "Failed to process chat message",
         );
-        socket.emit("chat error", {
-          code: "INTERNAL_ERROR",
-          message: "Sorry, there was an error processing your request.",
+        socket.emit("bot:error", {
+          requestId: parsed.data.requestId,
+          error: {
+            code: "INTERNAL_ERROR",
+            message: "Sorry, there was an error processing your request.",
+          },
         });
       }
     });

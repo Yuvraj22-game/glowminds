@@ -4,7 +4,12 @@ import { createLogger } from "./logger";
 
 describe("createLogger", () => {
   it("uses configured levels and supports connection-scoped bindings", () => {
-    const logger = createLogger(parseEnvironment({ LOG_LEVEL: "debug" }));
+    const logger = createLogger(
+      parseEnvironment({
+        DATABASE_URL: "postgresql://test:test@localhost:5432/glowminds_test",
+        LOG_LEVEL: "debug",
+      }),
+    );
     const connectionLogger = logger.child({
       socketId: "socket-id",
       sessionId: "session-id",

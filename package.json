@@ -6,17 +6,27 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "tsx watch server/src/index.ts",
-    "build": "tsc -p server/tsconfig.build.json",
+    "dev": "concurrently -k -n API,WEB \"tsx watch server/src/index.ts\" \"vite --config client/vite.config.ts --host 0.0.0.0\"",
+    "dev:server": "tsx watch server/src/index.ts",
+    "dev:client": "vite --config client/vite.config.ts --host 0.0.0.0",
+    "build": "npm run db:generate && npm run build:server && npm run build:client",
+    "build:server": "tsc -p server/tsconfig.build.json && mkdir -p server/dist/modules/nlu/prompts && cp server/src/modules/nlu/prompts/system.v1.md server/dist/modules/nlu/prompts/system.v1.md",
+    "build:client": "vite build --config client/vite.config.ts",
     "start": "node server/dist/index.js",
-    "lint": "eslint server/src eslint.config.mjs vitest.config.mts",
-    "typecheck": "tsc --noEmit -p server/tsconfig.json",
+    "lint": "eslint server/src client/src eslint.config.mjs vitest.config.mts client/vite.config.ts",
+    "typecheck": "tsc --noEmit -p server/tsconfig.json && tsc --noEmit -p client/tsconfig.json",
     "test": "vitest run --coverage",
+    "e2e": "playwright test",
+    "db:generate": "prisma generate --schema prisma/schema.prisma",
+    "db:migrate": "prisma migrate deploy --schema prisma/schema.prisma",
+    "db:seed": "tsx prisma/seed.ts",
     "prepare": "husky",
+    "postinstall": "prisma generate --schema prisma/schema.prisma",
     "format": "prettier --write ."
   },
   "dependencies": {
     "@google-cloud/dialogflow": "^7.9.0",
+    "@prisma/client": "^6.19.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -24,28 +34,49 @@
     "helmet": "^8.0.0",
     "pino": "^9.6.0",
     "socket.io": "^4.8.1",
+    "swagger-ui-express": "^5.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",
+    "@playwright/test": "^1.65.1",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.25",
     "@types/node": "^22.13.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@types/supertest": "^6.0.2",
+    "@types/swagger-ui-express": "^4.1.8",
+    "@vitejs/plugin-react": "^4.7.0",
     "@vitest/coverage-v8": "^4.1.12",
+    "autoprefixer": "^10.7.1",
+    "concurrently": "^10.0.7",
     "eslint": "^9.20.1",
     "eslint-config-prettier": "^10.0.1",
     "husky": "^9.1.7",
+    "jsdom": "^26.1.0",
     "lint-staged": "^15.4.3",
+    "postcss": "^8.5.34",
     "prettier": "^3.5.0",
+    "prisma": "^6.19.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "socket.io-client": "^4.8.1",
     "supertest": "^7.0.0",
+    "tailwindcss": "^3.4.19",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.24.1",
+    "vite": "^6.4.6",
     "vitest": "^4.1.12"
   },
   "lint-staged": {
-    "*.{js,ts,json,md}": "prettier --write"
+    "*.{css,html,js,jsx,json,md,ts,tsx,yml,yaml}": "prettier --write"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   }
 }

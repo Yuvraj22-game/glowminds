@@ -13,6 +13,8 @@ function createClient(detectIntent: DialogflowClient["detectIntent"]) {
 }
 
 describe("DialogflowProvider", () => {
+  const database = "postgresql://test:test@localhost:5432/glowminds_test";
+
   it("maps Dialogflow results to the structured NLU response", async () => {
     const detectIntent = vi
       .fn<DialogflowClient["detectIntent"]>()
@@ -27,7 +29,10 @@ describe("DialogflowProvider", () => {
       ]);
     const client = createClient(detectIntent);
     const provider = new DialogflowProvider(
-      parseEnvironment({ DIALOGFLOW_PROJECT_ID: "demo" }),
+      parseEnvironment({
+        DATABASE_URL: database,
+        DIALOGFLOW_PROJECT_ID: "demo",
+      }),
       client,
     );
 
@@ -38,6 +43,7 @@ describe("DialogflowProvider", () => {
       intent: "Greeting",
       confidence: 0.91,
       isFallback: false,
+      source: "dialogflow",
     });
     expect(client.projectAgentSessionPath).toHaveBeenCalledWith(
       "demo",
@@ -50,7 +56,10 @@ describe("DialogflowProvider", () => {
       .fn<DialogflowClient["detectIntent"]>()
       .mockRejectedValue(new Error("provider unavailable"));
     const provider = new DialogflowProvider(
-      parseEnvironment({ DIALOGFLOW_PROJECT_ID: "demo" }),
+      parseEnvironment({
+        DATABASE_URL: database,
+        DIALOGFLOW_PROJECT_ID: "demo",
+      }),
       createClient(detectIntent),
       50,
       0,
@@ -67,7 +76,10 @@ describe("DialogflowProvider", () => {
       () => new Promise<never>(() => {}),
     );
     const provider = new DialogflowProvider(
-      parseEnvironment({ DIALOGFLOW_PROJECT_ID: "demo" }),
+      parseEnvironment({
+        DATABASE_URL: database,
+        DIALOGFLOW_PROJECT_ID: "demo",
+      }),
       createClient(detectIntent),
       1,
       0,
@@ -81,7 +93,7 @@ describe("DialogflowProvider", () => {
 
   it("fails clearly when a project is not configured", async () => {
     const provider = new DialogflowProvider(
-      parseEnvironment({}),
+      parseEnvironment({ DATABASE_URL: database }),
       createClient(vi.fn<DialogflowClient["detectIntent"]>()),
     );
 

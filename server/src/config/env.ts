@@ -12,6 +12,14 @@ const optionalNonEmptyString = z.preprocess(
 
 const environmentSchema = z
   .object({
+    DATABASE_URL: z
+      .string()
+      .url()
+      .refine(
+        (value) =>
+          value.startsWith("postgresql://") || value.startsWith("postgres://"),
+        "DATABASE_URL must use PostgreSQL",
+      ),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     NODE_ENV: z
       .enum(["development", "test", "production"])
@@ -20,9 +28,46 @@ const environmentSchema = z
     DIALOGFLOW_LANGUAGE_CODE: z.string().trim().min(1).default("en-US"),
     GOOGLE_APPLICATION_CREDENTIALS: optionalNonEmptyString,
     GOOGLE_CREDENTIALS_JSON: optionalNonEmptyString,
+    NLU_PRIMARY: z.enum(["dialogflow", "llm"]).default("dialogflow"),
+    LLM_PROVIDER: z.literal("gemini").default("gemini"),
+    LLM_API_KEY: optionalNonEmptyString,
+    LLM_MODEL: optionalNonEmptyString,
+    LLM_RPM: z.coerce.number().int().min(1).max(120).default(5),
+    LLM_RPD: z.coerce.number().int().min(1).max(10000).default(50),
+    LLM_CACHE_SIZE: z.coerce.number().int().min(0).max(1000).default(100),
+    LLM_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1).max(512).default(256),
+    LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
+    LLM_CONFIDENCE_THRESHOLD: z.coerce.number().min(0).max(1).default(0.55),
+    CRISIS_KEYWORDS: z
+      .string()
+      .default(
+        "suicide,suicidal,self harm,self-harm,kill myself,end my life,want to die,hurt myself",
+      )
+      .transform((value) =>
+        value
+          .split(",")
+          .map((keyword) => keyword.trim().toLowerCase())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.string().min(1)).min(1)),
+    CRISIS_THRESHOLD: z.coerce.number().int().min(1).max(20).default(1),
+    LLM_OUTPUT_BLOCKLIST: z
+      .string()
+      .default(
+        "how to make a bomb,how to build a weapon,self-harm instructions",
+      )
+      .transform((value) =>
+        value
+          .split(",")
+          .map((phrase) => phrase.trim().toLowerCase())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.string().min(1))),
     CORS_ORIGINS: z
       .string()
-      .default("http://localhost:3000,http://127.0.0.1:3000")
+      .default(
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173",
+      )
       .transform((value) =>
         value
           .split(",")
@@ -59,6 +104,14 @@ const environmentSchema = z
           path: ["GOOGLE_CREDENTIALS_JSON"],
         });
       }
+    }
+
+    if (env.LLM_API_KEY && !env.LLM_MODEL) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "LLM_MODEL is required when LLM_API_KEY is configured",
+        path: ["LLM_MODEL"],
+      });
     }
   });
 

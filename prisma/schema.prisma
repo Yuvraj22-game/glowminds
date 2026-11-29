@@ -1,0 +1,55 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MessageRole {
+  user
+  bot
+}
+
+enum MessageSource {
+  dialogflow
+  llm
+  system
+}
+
+enum FeedbackRating {
+  up
+  down
+}
+
+model Session {
+  id        String    @id @db.Uuid
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  messages  Message[]
+}
+
+model Message {
+  id         String        @id @default(cuid())
+  sessionId  String        @db.Uuid
+  role       MessageRole
+  content    String        @db.Text
+  intent     String?
+  confidence Float?
+  source     MessageSource
+  createdAt  DateTime      @default(now())
+  session    Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  feedback   Feedback?
+
+  @@index([sessionId, createdAt, id])
+}
+
+model Feedback {
+  id        String         @id @default(cuid())
+  messageId String         @unique
+  rating    FeedbackRating
+  comment   String?        @db.VarChar(1000)
+  createdAt DateTime       @default(now())
+  message   Message        @relation(fields: [messageId], references: [id], onDelete: Cascade)
+}

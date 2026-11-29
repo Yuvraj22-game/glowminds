@@ -103,6 +103,7 @@ export class DialogflowProvider implements NluProvider {
           intent: result.intent?.displayName ?? null,
           confidence: result.intentDetectionConfidence ?? 0,
           isFallback: result.intent?.isFallback ?? false,
+          source: "dialogflow",
         };
       } catch (error) {
         lastError = error;

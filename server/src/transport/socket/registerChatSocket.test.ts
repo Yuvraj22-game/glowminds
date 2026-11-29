@@ -1,26 +1,63 @@
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import pino from "pino";
 import { Server } from "socket.io";
 import {
   io as createClient,
   type Socket as ClientSocket,
 } from "socket.io-client";
-import pino from "pino";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatService } from "../../modules/chat/chatService";
-import type { NluProvider } from "../../modules/nlu/nluProvider";
+import type {
+  BotDonePayload,
+  BotErrorPayload,
+  ChatMessageDto,
+  ClientToServerEvents,
+  ServerToClientEvents,
+} from "../../../../shared/events";
 import { registerChatSocket } from "./registerChatSocket";
-import type { ChatError } from "./events";
+import type { SocketData } from "./events";
+import type { ChatService } from "../../modules/chat/chatService";
 
 const VALID_SESSION_ID = "9b3b0eb3-7b6b-4b9e-849f-ced15cc2c22a";
-const testServers: Array<{ io: Server; client: ClientSocket }> = [];
+const REQUEST_ID = "cc30ae72-1222-4aa9-a754-f371c80122b3";
+const testServers: Array<{
+  io: Server<ClientToServerEvents, ServerToClientEvents, object, SocketData>;
+  client: ClientSocket<ServerToClientEvents, ClientToServerEvents>;
+}> = [];
 
-async function setup(provider: NluProvider) {
+function assistantMessage(content: string): ChatMessageDto {
+  return {
+    id: "message-id",
+    role: "bot",
+    content,
+    intent: "support",
+    confidence: 0.9,
+    source: "dialogflow",
+    createdAt: new Date().toISOString(),
+    feedback: null,
+  };
+}
+
+async function setup(
+  sendMessage: (
+    text: string,
+    sessionId: string,
+    onChunk: (chunk: string) => void,
+  ) => Promise<ChatMessageDto> = async (_text, _session, onChunk) => {
+    onChunk("Hello");
+    return assistantMessage("Hello");
+  },
+) {
   const httpServer = createServer();
-  const socketServer = new Server(httpServer);
-  const chatService = new ChatService(provider, "en-US");
-  registerChatSocket(socketServer, chatService, pino({ level: "silent" }));
+  const socketServer = new Server<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    object,
+    SocketData
+  >(httpServer);
+  registerChatSocket(socketServer, { sendMessage }, pino({ level: "silent" }));
   httpServer.listen(0);
   await once(httpServer, "listening");
   const { port } = httpServer.address() as AddressInfo;
@@ -28,14 +65,26 @@ async function setup(provider: NluProvider) {
     auth: { sessionId: VALID_SESSION_ID },
     forceNew: true,
     reconnection: false,
-  });
+  }) as ClientSocket<ServerToClientEvents, ClientToServerEvents>;
   testServers.push({ io: socketServer, client });
   await new Promise<void>((resolve) => client.once("connect", resolve));
   return client;
 }
 
-function receive<T>(client: ClientSocket, event: string) {
-  return new Promise<T>((resolve) => client.once(event, resolve));
+function receiveDone(
+  client: ClientSocket<ServerToClientEvents, ClientToServerEvents>,
+) {
+  return new Promise<BotDonePayload>((resolve) =>
+    client.once("bot:done", resolve),
+  );
+}
+
+function receiveError(
+  client: ClientSocket<ServerToClientEvents, ClientToServerEvents>,
+) {
+  return new Promise<BotErrorPayload>((resolve) =>
+    client.once("bot:error", resolve),
+  );
 }
 
 afterEach(async () => {
@@ -51,69 +100,80 @@ afterEach(async () => {
 });
 
 describe("chat socket", () => {
-  it("returns structured NLU data and preserves the client session ID", async () => {
-    const detectIntent = vi.fn().mockResolvedValue({
-      reply: "Hello",
-      intent: "Greeting",
-      confidence: 0.9,
-      isFallback: false,
-    });
-    const client = await setup({ detectIntent });
-    const response = receive(client, "chat message");
-    client.emit("chat message", " hello ");
+  it("streams a structured reply through typing, chunk, and done events", async () => {
+    const sendMessage = vi.fn<ChatService["sendMessage"]>(
+      async (_text, _session, onChunk) => {
+        onChunk("Hello");
+        return assistantMessage("Hello");
+      },
+    );
+    const client = await setup(sendMessage);
+    const eventSequence: string[] = [];
+    client.on("bot:typing", () => eventSequence.push("typing"));
+    client.on("bot:chunk", () => eventSequence.push("chunk"));
+    client.on("bot:done", () => eventSequence.push("done"));
+    const response = receiveDone(client);
 
-    await expect(response).resolves.toEqual({
-      reply: "Hello",
-      intent: "Greeting",
-      confidence: 0.9,
-      isFallback: false,
+    client.emit("chat:send", { requestId: REQUEST_ID, text: " hello " });
+
+    await expect(response).resolves.toMatchObject({
+      requestId: REQUEST_ID,
+      message: { content: "Hello", source: "dialogflow" },
     });
-    expect(detectIntent).toHaveBeenCalledWith(
+    expect(eventSequence).toEqual(["typing", "chunk", "done"]);
+    expect(sendMessage).toHaveBeenCalledWith(
       "hello",
       VALID_SESSION_ID,
-      "en-US",
+      expect.any(Function),
     );
   });
 
-  it("rejects invalid payloads without invoking the NLU provider", async () => {
-    const detectIntent = vi.fn();
-    const client = await setup({ detectIntent });
-    const response = receive<ChatError>(client, "chat error");
-    client.emit("chat message", "   ");
+  it("rejects invalid payloads without invoking the chat service", async () => {
+    const sendMessage = vi.fn<ChatService["sendMessage"]>();
+    const client = await setup(sendMessage);
+    const response = receiveError(client);
 
-    await expect(response).resolves.toMatchObject({ code: "INVALID_PAYLOAD" });
-    expect(detectIntent).not.toHaveBeenCalled();
+    client.emit("chat:send", { requestId: REQUEST_ID, text: "   " });
+
+    await expect(response).resolves.toMatchObject({
+      requestId: REQUEST_ID,
+      error: { code: "INVALID_PAYLOAD" },
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   it("rate limits more than ten messages in a ten-second window", async () => {
-    const detectIntent = vi.fn().mockResolvedValue({
-      reply: "ok",
-      intent: null,
-      confidence: 0,
-      isFallback: false,
-    });
-    const client = await setup({ detectIntent });
-    const response = receive<ChatError>(client, "chat error");
+    const sendMessage = vi.fn(async () => assistantMessage("ok"));
+    const client = await setup(sendMessage);
+    const response = receiveError(client);
+
     for (let index = 0; index < 11; index += 1) {
-      client.emit("chat message", "hello");
+      client.emit("chat:send", {
+        requestId: index === 0 ? REQUEST_ID : randomUUID(),
+        text: "hello",
+      });
     }
 
-    await expect(response).resolves.toMatchObject({ code: "RATE_LIMITED" });
-    expect(detectIntent).toHaveBeenCalledTimes(10);
+    await expect(response).resolves.toMatchObject({
+      error: { code: "RATE_LIMITED" },
+    });
+    expect(sendMessage).toHaveBeenCalledTimes(10);
   });
 
-  it("returns a generic error if NLU processing fails", async () => {
-    const client = await setup({
-      detectIntent: vi
-        .fn()
-        .mockRejectedValue(new Error("private provider details")),
+  it("does not expose internal NLU failures", async () => {
+    const client = await setup(async () => {
+      throw new Error("private provider details");
     });
-    const response = receive<ChatError>(client, "chat error");
-    client.emit("chat message", "hello");
+    const response = receiveError(client);
+
+    client.emit("chat:send", { requestId: REQUEST_ID, text: "hello" });
 
     await expect(response).resolves.toEqual({
-      code: "INTERNAL_ERROR",
-      message: "Sorry, there was an error processing your request.",
+      requestId: REQUEST_ID,
+      error: {
+        code: "INTERNAL_ERROR",
+        message: "Sorry, there was an error processing your request.",
+      },
     });
   });
 });
