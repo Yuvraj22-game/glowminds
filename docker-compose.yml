@@ -1,4 +1,21 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: glowminds
+      POSTGRES_USER: ${POSTGRES_USER:-glowminds}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-replace-with-local-dev-password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-glowminds} -d glowminds"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   glowminds:
     build:
       context: .
@@ -6,14 +23,33 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-glowminds}:${POSTGRES_PASSWORD:-replace-with-local-dev-password}@postgres:5432/glowminds?schema=public
       DIALOGFLOW_PROJECT_ID: ${DIALOGFLOW_PROJECT_ID:-}
       DIALOGFLOW_LANGUAGE_CODE: ${DIALOGFLOW_LANGUAGE_CODE:-en-US}
-      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       GOOGLE_CREDENTIALS_JSON: ${GOOGLE_CREDENTIALS_JSON:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      NLU_PRIMARY: ${NLU_PRIMARY:-dialogflow}
+      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_RPM: ${LLM_RPM:-5}
+      LLM_RPD: ${LLM_RPD:-50}
+      LLM_CACHE_SIZE: ${LLM_CACHE_SIZE:-100}
+      LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-256}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-15000}
+      LLM_CONFIDENCE_THRESHOLD: ${LLM_CONFIDENCE_THRESHOLD:-0.55}
+      CRISIS_KEYWORDS: ${CRISIS_KEYWORDS:-suicide,suicidal,self harm,self-harm,kill myself,end my life,want to die,hurt myself}
+      CRISIS_THRESHOLD: ${CRISIS_THRESHOLD:-1}
+      LLM_OUTPUT_BLOCKLIST: ${LLM_OUTPUT_BLOCKLIST:-how to make a bomb,how to build a weapon,self-harm instructions}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
     ports:
       - "3000:3000"
+    volumes:
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test:
@@ -21,8 +57,37 @@ services:
           "CMD",
           "node",
           "-e",
-          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+          "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  migrate:
+    build:
+      context: .
+      target: build
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-glowminds}:${POSTGRES_PASSWORD:-replace-with-local-dev-password}@postgres:5432/glowminds?schema=public
+    command: ["npm", "run", "db:migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  client:
+    build:
+      context: .
+      target: client-development
+    command: ["npm", "run", "dev:client"]
+    environment:
+      VITE_API_URL: http://localhost:3000
+    ports:
+      - "5173:5173"
+    depends_on:
+      glowminds:
+        condition: service_healthy
+    volumes:
+      - ./client:/app/client
+
+volumes:
+  postgres-data:

@@ -7,6 +7,24 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: glowminds
+          POSTGRES_USER: glowminds
+          POSTGRES_PASSWORD: glowminds
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U glowminds -d glowminds"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://glowminds:glowminds@localhost:5432/glowminds?schema=public
+      TEST_DATABASE_URL: postgresql://glowminds:glowminds@localhost:5432/glowminds?schema=public
+      NLU_PRIMARY: llm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -14,7 +32,10 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run db:migrate
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
