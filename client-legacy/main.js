@@ -1,10 +1,19 @@
-// Establish connection with the Socket.io server
-const socket = io();
+const sessionStorageKey = "glowminds-session-id";
+const sessionIdPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+let sessionId = localStorage.getItem(sessionStorageKey);
+
+if (!sessionIdPattern.test(sessionId ?? "")) {
+  sessionId = crypto.randomUUID();
+  localStorage.setItem(sessionStorageKey, sessionId);
+}
+
+const socket = io({ auth: { sessionId } });
 
 // Grab DOM elements for the chat interface
-const chatWindow = document.getElementById('chat-window');
-const chatInput = document.getElementById('chat-input');
-const sendBtn = document.getElementById('send-btn');
+const chatWindow = document.getElementById("chat-window");
+const chatInput = document.getElementById("chat-input");
+const sendBtn = document.getElementById("send-btn");
 
 /**
  * Appends a new message to the chat window.
@@ -17,11 +26,11 @@ const sendBtn = document.getElementById('send-btn');
 
 function appendMessage(message, sender) {
   // Create the message container with the "message" class.
-  const messageContainer = document.createElement('div');
-  messageContainer.classList.add('message');
+  const messageContainer = document.createElement("div");
+  messageContainer.classList.add("message");
 
   // Create the inner element that will hold the actual text.
-  const messageContent = document.createElement('div');
+  const messageContent = document.createElement("div");
   messageContent.classList.add(sender); // This will be either "user" or "bot"
   messageContent.textContent = message;
 
@@ -38,31 +47,34 @@ function appendMessage(message, sender) {
  */
 function sendMessage() {
   const message = chatInput.value.trim();
-  if (message === '') {
+  if (message === "") {
     return; // Do not send empty messages.
   }
-  
+
   // Display the user's message in the chat window.
-  appendMessage(`You: ${message}`, 'user');
+  appendMessage(`You: ${message}`, "user");
 
   // Send the message to the backend via Socket.io.
-  socket.emit('chat message', message);
+  socket.emit("chat message", message);
 
   // Clear the input field for the next message.
-  chatInput.value = '';
+  chatInput.value = "";
 }
 
-sendBtn.addEventListener('click', sendMessage);
+sendBtn.addEventListener("click", sendMessage);
 
 // Also allow sending messages by pressing the Enter key in the input field.
-chatInput.addEventListener('keyup', (event) => {
-  if (event.key === 'Enter') {
+chatInput.addEventListener("keyup", (event) => {
+  if (event.key === "Enter") {
     sendMessage();
   }
 });
 
 // Listen for messages coming from the backend (e.g., Dialogflow responses)
-socket.on('chat message', (msg) => {
-  // Append the bot's response to the chat window.
-  appendMessage(` ${msg}`, 'bot');
+socket.on("chat message", (response) => {
+  appendMessage(` ${response.reply}`, "bot");
+});
+
+socket.on("chat error", (error) => {
+  appendMessage(error.message, "bot");
 });

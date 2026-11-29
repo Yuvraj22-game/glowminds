@@ -1,8 +1,19 @@
 # dependencies
 node_modules/
-
-# Dialogflow service account key
-glowmindsagent-jmlc-92fb5cb99ac6.json
+dist/
+server/dist/
+coverage/
 
 # environment files
 .env
+.env.*
+!.env.example
+
+# Google service-account credentials
+*service-account*.json
+*service_account*.json
+*serviceAccount*.json
+*-key.json
+*-credentials.json
+credentials*.json
+glowmindsagent-*.json
