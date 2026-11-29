@@ -17,3 +17,9 @@ coverage/
 *-credentials.json
 credentials*.json
 glowmindsagent-*.json
+*.pem
+*.p12
+*.key
+
+# Private interview preparation
+/docs/INTERVIEW_NOTES.md
