@@ -4,9 +4,9 @@ services:
     environment:
       POSTGRES_DB: glowminds
       POSTGRES_USER: ${POSTGRES_USER:-glowminds}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-replace-with-local-dev-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +23,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-glowminds}:${POSTGRES_PASSWORD:-replace-with-local-dev-password}@postgres:5432/glowminds?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-glowminds}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/glowminds?schema=public
       DIALOGFLOW_PROJECT_ID: ${DIALOGFLOW_PROJECT_ID:-}
       DIALOGFLOW_LANGUAGE_CODE: ${DIALOGFLOW_LANGUAGE_CODE:-en-US}
       GOOGLE_CREDENTIALS_JSON: ${GOOGLE_CREDENTIALS_JSON:-}
@@ -37,6 +37,13 @@ services:
       LLM_MAX_OUTPUT_TOKENS: ${LLM_MAX_OUTPUT_TOKENS:-256}
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-15000}
       LLM_CONFIDENCE_THRESHOLD: ${LLM_CONFIDENCE_THRESHOLD:-0.55}
+      NLU_MOCK: ${NLU_MOCK:-false}
+      DATA_RETENTION_DAYS: ${DATA_RETENTION_DAYS:-7}
+      SOCKET_IP_LIMIT: ${SOCKET_IP_LIMIT:-30}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      REDIS_ENABLED: ${REDIS_ENABLED:-false}
+      REDIS_URL: ${REDIS_URL:-}
       CRISIS_KEYWORDS: ${CRISIS_KEYWORDS:-suicide,suicidal,self harm,self-harm,kill myself,end my life,want to die,hurt myself}
       CRISIS_THRESHOLD: ${CRISIS_THRESHOLD:-1}
       LLM_OUTPUT_BLOCKLIST: ${LLM_OUTPUT_BLOCKLIST:-how to make a bomb,how to build a weapon,self-harm instructions}
@@ -44,7 +51,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
     ports:
-      - "3000:3000"
+      - "${API_HOST_PORT:-3000}:3000"
     volumes:
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:ro
     depends_on:
@@ -68,7 +75,7 @@ services:
       context: .
       target: build
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-glowminds}:${POSTGRES_PASSWORD:-replace-with-local-dev-password}@postgres:5432/glowminds?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-glowminds}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/glowminds?schema=public
     command: ["npm", "run", "db:migrate"]
     depends_on:
       postgres:
@@ -82,12 +89,61 @@ services:
     environment:
       VITE_API_URL: http://localhost:3000
     ports:
-      - "5173:5173"
+      - "${CLIENT_HOST_PORT:-5173}:5173"
     depends_on:
       glowminds:
         condition: service_healthy
     volumes:
       - ./client:/app/client
 
+  redis:
+    image: redis:7-alpine
+    profiles: ["scaling"]
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    profiles: ["monitoring"]
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      glowminds:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.6.1
+    profiles: ["monitoring"]
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+  k6:
+    image: grafana/k6:0.57.0
+    profiles: ["loadtest"]
+    environment:
+      LOAD_TARGET: http://glowminds:3000
+      VUS: ${LOAD_VUS:-10}
+      ITERATIONS: ${LOAD_ITERATIONS:-40}
+    volumes:
+      - ./performance:/performance:ro
+    command: ["run", "/performance/chat-socket.js"]
+    depends_on:
+      glowminds:
+        condition: service_healthy
+
 volumes:
   postgres-data:
+  redis-data:

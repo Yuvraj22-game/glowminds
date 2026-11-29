@@ -25,6 +25,7 @@ jobs:
       DATABASE_URL: postgresql://glowminds:glowminds@localhost:5432/glowminds?schema=public
       TEST_DATABASE_URL: postgresql://glowminds:glowminds@localhost:5432/glowminds?schema=public
       NLU_PRIMARY: llm
+      NLU_MOCK: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,3 +40,33 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Apply database migrations
+        run: npm run db:migrate
+      - name: Build static client
+        run: npm run build:client
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+      - name: Deploy API service
+        run: curl --fail --silent --show-error --output /dev/null --request POST "$RENDER_DEPLOY_HOOK_URL"
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      - name: Deploy Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy ./client/dist --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=main
